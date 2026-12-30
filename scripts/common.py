@@ -33,6 +33,8 @@ def project_root(path):
 
 
 def inside(root, relative):
+    # Windows temporary directories can use short names or junctions.
+    root = Path(root).resolve()
     path = (root / relative).resolve()
     if path == root or root not in path.parents:
         raise WorkflowError('Artifact must be inside the project.')

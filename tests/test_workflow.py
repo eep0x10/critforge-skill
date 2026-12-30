@@ -30,6 +30,13 @@ class WorkflowTests(unittest.TestCase):
             images[role] = path
         workflow.approve(self.root, images)
 
+    def test_inside_resolves_both_paths_and_rejects_escape(self):
+        alias = self.root / '01-imagens' / '..'
+        self.assertEqual(common.inside(alias, 'project.json'), (self.root / 'project.json').resolve())
+        for relative in ('.', '../outside.stl'):
+            with self.assertRaises(common.WorkflowError):
+                common.inside(alias, relative)
+
     def test_init_preserves_state(self):
         state = common.load(self.root); state['custom'] = 'preserved'; common.save(self.root, state)
         self.assertEqual(workflow.init(self.root)['custom'], 'preserved')
