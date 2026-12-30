@@ -21,6 +21,11 @@ def triangle():
     return b'fixture'.ljust(80, b' ') + struct.pack('<I12fH', 1, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0)
 
 
+def triangles(*vertices):
+    return (b'fixture'.ljust(80, b' ') + struct.pack('<I', len(vertices))
+            + b''.join(struct.pack('<12fH', 0, 0, 1, *face, 0) for face in vertices))
+
+
 class DeliveryTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
@@ -59,6 +64,84 @@ class DeliveryTests(unittest.TestCase):
             '<I12fH', 1, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 46, 0))
         state['artifacts']['final-stl']['sha256'] = common.sha256(path)
         self.assertIn('height-over-45mm:final-stl', workflow.report(self.root, state)['pending'])
+
+    def test_changed_limits_invalidate_reviews_but_noop_preserves_them(self):
+        state = self.state()
+        original = json.loads(json.dumps(state['checks']))
+        workflow.set_limits(state, 45, 32)
+        self.assertEqual(state['checks'], original)
+        workflow.set_limits(state, 44, 32)
+        for check in state['checks'].values():
+            self.assertEqual(check['status'], 'pending')
+            self.assertEqual(check['invalidated_by'], 'limits-changed')
+            self.assertEqual(check['evidence'], original['visual']['evidence'])
+        self.assertFalse(workflow.report(self.root, state)['delivery_ready'])
+        workflow.set_limits(state, 45, 32)
+        self.assertFalse(workflow.report(self.root, state)['delivery_ready'])
+        state = self.state()
+        workflow.set_limits(state, 45, 31)
+        self.assertTrue(all(check['status'] == 'pending' for check in state['checks'].values()))
+
+    def test_invalid_limits_do_not_change_accepted_state(self):
+        for height, base in ((0, 32), (45, -1), (float('nan'), 32), (45, float('inf'))):
+            state = self.state()
+            before = json.loads(json.dumps(state))
+            with self.assertRaises(common.WorkflowError):
+                workflow.set_limits(state, height, base)
+            self.assertEqual(state, before)
+
+    def test_low_vertex_circle_blocks_delivery_in_mm_without_optional_libraries(self):
+        state = self.state()
+        path = self.root / 'model.stl'
+        path.write_bytes(triangles((-17, 0, 0, 17, 0, 0, 0, 1, 1)))
+        state['artifacts']['final-stl']['sha256'] = common.sha256(path)
+        for check in state['checks'].values():
+            check['artifact_hashes']['final-stl'] = common.sha256(path)
+        with patch('mesh.dependencies', side_effect=AssertionError('Optional mesh modules required')):
+            result = workflow.report(self.root, state)
+        self.assertIn('base-over-32mm:final-stl', result['pending'])
+        self.assertFalse(result['base_fit']['fits'])
+        self.assertEqual(result['base_fit']['foot_band_mm'], 2)
+        self.assertEqual(result['final_stl']['dimensions_mm'], [34, 1, 1])
+        self.assertIn(' mm', (self.root / '00-documentacao/report.md').read_text())
+
+    def test_circle_uses_lower_band_including_boundary_and_accepts_exact_diameter(self):
+        path = self.root / 'model.stl'
+        path.write_bytes(triangles((-16, 0, 7, 16, 0, 9, 100, 0, 10)))
+        fit = workflow.stl_base_fit(path, asset_validation.validate_asset(path), 32)
+        self.assertTrue(fit['fits'])
+        self.assertEqual(fit['conservative_circle_diameter_mm'], 32)
+        self.assertFalse(fit['flat_contact_verified'])
+
+    def test_ascii_and_binary_circle_match(self):
+        path = self.root / 'model.stl'
+        path.write_bytes(triangles((-16, 0, 0, 16, 0, 2, 100, 0, 3)))
+        binary = workflow.stl_base_fit(path, asset_validation.validate_asset(path), 32)
+        path.write_text('solid test\nfacet normal 0 0 1\nouter loop\nvertex -16 0 0\n'
+                        'vertex 16 0 2\nvertex 100 0 3\nendloop\nendfacet\nendsolid test\n')
+        self.assertEqual(workflow.stl_base_fit(path, asset_validation.validate_asset(path), 32), binary)
+
+    def test_next_step_resumes_available_glb_and_recognizes_complete_acceptance(self):
+        state = self.state()
+        self.assertEqual(workflow.next_step(state, self.root), 'delivery-ready')
+        state['task'] = {'status': 'SUCCEEDED', 'asset_formats': ['stl', 'glb']}
+        state['artifacts']['original.stl'] = dict(state['artifacts']['final-stl'])
+        self.assertEqual(workflow.next_step(state, self.root), 'download')
+        state['task']['asset_formats'] = ['stl']
+        self.assertEqual(workflow.next_step(state, self.root), 'delivery-ready')
+        (self.root / 'review.txt').write_text('changed')
+        self.assertEqual(workflow.next_step(state, self.root), 'review-repair-scale-and-deliver-stl')
+        self.assertFalse((self.root / '00-documentacao/report.md').exists())
+
+    def test_next_step_with_glb_only_downloads_missing_stl(self):
+        state = self.state()
+        state['artifacts'].clear()
+        state['artifacts']['original.glb'] = {'path': 'original.glb', 'sha256': 'synthetic'}
+        state['task'] = {'status': 'SUCCEEDED', 'asset_formats': ['stl', 'glb']}
+        self.assertEqual(workflow.next_step(state), 'download')
+
+        state['task']['asset_formats'] = ['glb']
+        self.assertEqual(workflow.next_step(state), 'review-convert-glb-to-stl')
 
     def test_terminal_and_unknown_tasks_do_not_watch(self):
         state = self.state()

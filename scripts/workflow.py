@@ -4,6 +4,7 @@ import importlib.util
 import math
 from pathlib import Path
 import shutil
+import struct
 from common import (FOLDERS, STAGES, WorkflowError, atomic_json, emit, inside,
                     load, lock, project_root, run, save, sha256)
 from asset_validation import validate_asset
@@ -52,7 +53,13 @@ def approve(root, images):
         return {'approved_views': list(entries), 'next': 'submit'}
 
 
-def next_step(state):
+def next_step(state, root=None):
+    needs_glb = bool(state['task'] and state['task'].get('status') == 'SUCCEEDED'
+                     and 'glb' in state['task'].get('asset_formats', [])
+                     and 'original.glb' not in state['artifacts'])
+    if root is not None and 'final-stl' in state['artifacts'] and not needs_glb:
+        if report(root, state, write_report=False)['delivery_ready']:
+            return 'delivery-ready'
     if not state['images'] and not state['task']:
         return 'generate-review-approve-images'
     if not state['task']:
@@ -65,13 +72,68 @@ def next_step(state):
     if status != 'SUCCEEDED':
         return 'watch-existing-task'
     if 'original.stl' not in state['artifacts']:
+        if state['task'].get('asset_formats') == ['glb'] and 'original.glb' in state['artifacts']:
+            return 'review-convert-glb-to-stl'
+        return 'download'
+    if needs_glb:
         return 'download'
     return 'review-repair-scale-and-deliver-stl'
 
 
-def report(root, state):
+def set_limits(state, max_height_mm, base_mm):
+    if any(not math.isfinite(value) or value <= 0 for value in (max_height_mm, base_mm)):
+        raise WorkflowError('Scale limits must be positive finite millimeters.')
+    limits = {'max_height_mm': max_height_mm, 'base_mm': base_mm}
+    previous = {'max_height_mm': 45.0, 'base_mm': 32.0}
+    previous.update(state.get('limits', {}))
+    if limits != previous:
+        for check in state['checks'].values():
+            check['status'] = 'pending'
+            check['invalidated_by'] = 'limits-changed'
+    state['limits'] = limits
+
+
+def stl_base_fit(path, details, base_mm, foot_band_mm=2.0):
+    """Match mesh.inspect's conservative low-vertex circle without optional modules.
+
+    Final STL registration confirms millimeters and Z-up. This checks only the
+    lower vertex band, not the full silhouette, flat contact, or an optimal circle.
+    """
+    cutoff = details['bounds_units'][0][2] + foot_band_mm
+
+    def points():
+        if details['format'] == 'binary-stl':
+            with path.open('rb') as stream:
+                stream.seek(84)
+                while block := stream.read(50 * 8192):
+                    for triangle in struct.iter_unpack('<12fH', block):
+                        for offset in (3, 6, 9):
+                            if triangle[offset + 2] <= cutoff:
+                                yield triangle[offset:offset + 2]
+        else:
+            with path.open('r', encoding='ascii') as stream:
+                for line in stream:
+                    tokens = line.split()
+                    if tokens and tokens[0] == 'vertex' and float(tokens[3]) <= cutoff:
+                        yield float(tokens[1]), float(tokens[2])
+
+    low, high = [math.inf, math.inf], [-math.inf, -math.inf]
+    for point in points():
+        for i in (0, 1):
+            low[i] = min(low[i], point[i]); high[i] = max(high[i], point[i])
+    center = [(low[i] + high[i]) / 2 for i in (0, 1)]
+    diameter = 2 * max(math.hypot(x - center[0], y - center[1]) for x, y in points())
+    return {'assuming_input_mm_and_z_up': True, 'base_mm': base_mm,
+            'foot_band_mm': foot_band_mm, 'center_xy': center,
+            'conservative_circle_diameter_mm': diameter, 'fits': diameter <= base_mm,
+            'flat_contact_verified': False}
+
+
+def report(root, state, write_report=True):
     expected = list(STAGES)
     pending = []
+    final_details = None
+    base_fit = None
     required = {'final-stl': ('.stl',)}
     for name, extensions in required.items():
         item = state['artifacts'].get(name)
@@ -85,12 +147,27 @@ def report(root, state):
             try:
                 details = validate_asset(path)
                 maximum = state.get('limits', {}).get('max_height_mm', 45.0)
+                final_details = {'dimensions_mm': details['dimensions_units'],
+                                 'assuming_input_mm_and_z_up': True}
                 if details['dimensions_units'][2] > maximum:
                     pending.append(f'height-over-{maximum:g}mm:final-stl')
+                base_mm = state.get('limits', {}).get('base_mm', 32.0)
+                base_fit = stl_base_fit(path, details, base_mm)
+                if not base_fit['fits']:
+                    pending.append(f'base-over-{base_mm:g}mm:final-stl')
             except WorkflowError:
                 pending.append('invalid:' + name)
     lines = ['# Project review', '',
              'This evidence ledger covers the reviewed STL, not slicing or a physical print.', '']
+    if final_details:
+        dimensions = ' x '.join(f'{value:g}' for value in final_details['dimensions_mm'])
+        lines.extend([f'Final STL dimensions: {dimensions} mm (registered as mm, Z-up).', ''])
+    if base_fit:
+        lines.extend([f"Lower {base_fit['foot_band_mm']:g} mm vertex band: conservative circle "
+                      f"{base_fit['conservative_circle_diameter_mm']:g} mm; "
+                      f"base diameter {base_fit['base_mm']:g} mm; fits: {base_fit['fits']}.",
+                      'This does not certify the full silhouette, a rectangular footprint, '
+                      'an optimal circle, or flat contact.', ''])
     for name in expected:
         check = state['checks'].get(name, {})
         status = check.get('status', 'pending')
@@ -125,9 +202,11 @@ def report(root, state):
             pending.append('artifact:' + name)
     lines.extend(['', 'Pending: ' + (', '.join(pending) or 'none in the recorded checks'),
                   '', 'Slicing and physical printing are outside this workflow.', ''])
-    (root / '00-documentacao/report.md').write_text('\n'.join(lines), encoding='utf-8')
+    if write_report:
+        (root / '00-documentacao/report.md').write_text('\n'.join(lines), encoding='utf-8')
     return {'report': '00-documentacao/report.md', 'pending': pending,
             'delivery_ready': not pending,
+            'final_stl': final_details, 'base_fit': base_fit,
             'automatic_print_certification': False}
 
 
@@ -177,10 +256,7 @@ def main():
                 item['evidence'] = {'path': path.relative_to(root).as_posix(), 'sha256': sha256(path)}
             state['checks'][args.stage] = item; save(root, state)
         elif args.command == 'limits':
-            if any(not math.isfinite(value) or value <= 0
-                   for value in (args.max_height_mm, args.base_mm)):
-                raise WorkflowError('Scale limits must be positive finite millimeters.')
-            state['limits'] = {'max_height_mm': args.max_height_mm, 'base_mm': args.base_mm}
+            set_limits(state, args.max_height_mm, args.base_mm)
             save(root, state)
         elif args.command == 'artifact':
             if args.name in ('original.stl', 'original.glb'):
@@ -194,7 +270,7 @@ def main():
         else:
             emit({'task': state['task'], 'limits': state.get('limits', {'max_height_mm': 45.0,
                                                                         'base_mm': 32.0}),
-                  'next': next_step(state),
+                  'next': next_step(state, root),
                   'checks': {k: v['status'] for k, v in state['checks'].items()}})
 
 

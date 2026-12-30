@@ -1,4 +1,4 @@
-# Contribuindo com CritForge
+# Contribuindo com critforge-skill
 
 [← Documentação](README.md)
 

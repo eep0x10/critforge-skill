@@ -1,6 +1,20 @@
-# Sua primeira miniatura com CritForge
+# Sua primeira miniatura com critforge-skill
 
 [← Visão geral](../README.md) · [Comandos completos](../references/commands.md)
+
+## Ambiente local
+
+Use Git, Python 3.10+ e Blender com importador STL moderno. Instale o Blender separadamente. Para criar as referências, o agente precisa de uma ferramenta de geração de imagens.
+
+```powershell
+python -m venv .venv
+./.venv/Scripts/python.exe -m pip install -r requirements-review.txt
+./.venv/Scripts/Activate.ps1
+```
+
+No Linux ou macOS, use `.venv/bin/python -m pip install -r requirements-review.txt` e `source .venv/bin/activate`. Se o PowerShell bloquear a ativação, execute `./.venv/Scripts/python.exe` diretamente. O pacote de revisão acrescenta a detecção de interseções às dependências básicas.
+
+Para instalar como skill, siga as instruções do [README](../README.md). Agentes sem descoberta automática podem seguir [AGENTS.md](../AGENTS.md).
 
 ## 1. Diagnóstico
 
@@ -65,7 +79,7 @@ python scripts/workflow.py record PROJETO mesh passed --note "Escala e topologia
 python scripts/workflow.py report PROJETO
 ```
 
-O relatório só fica pronto com `final-stl`, evidência atual de visual e malha e altura final de até 45 mm. O resultado não inclui suportes, projeto de fatiador ou arquivo fatiado.
+O relatório exige o STL final em milímetros, revisões atuais e dimensões dentro dos limites definidos. O limite padrão de altura é 45 mm. O teste da base usa os vértices nos 2 mm inferiores. Confira também o contato plano e a silhueta completa.
 
 ## Recuperação
 
@@ -73,3 +87,7 @@ O relatório só fica pronto com `final-stl`, evidência atual de visual e malha
 - **Download interrompido:** execute `meshy.py download` novamente; isso não cria outra geração.
 - **Blender fora do PATH:** use `preview.py ... --blender EXECUTAVEL`.
 - **Resultado bugado:** registre a rejeição, corrija a referência se necessário e use uma nova pasta de revisão.
+
+## Transferência
+
+Leia [HANDOFF.md](HANDOFF.md) antes de mudar de máquina. O repositório não contém projetos privados.

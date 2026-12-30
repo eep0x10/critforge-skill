@@ -1,14 +1,14 @@
 <div align="center">
 
-<img src="docs/assets/critforge-banner.png" alt="CritForge — miniaturas com revisão técnica" width="100%">
+<img src="docs/assets/critforge-banner.png" alt="critforge-skill — miniaturas com revisão técnica" width="100%">
 
-# CritForge
+# critforge-skill
 
 ### Do personagem ao STL revisado.
 
 Uma skill para criar miniaturas de RPG e boardgame com referências aprovadas, geometria 4K no Meshy, revisão visual real e escala validada.
 
-[![Validação](https://github.com/eep0x10/critforge/actions/workflows/validate.yml/badge.svg)](https://github.com/eep0x10/critforge/actions/workflows/validate.yml)
+[![Validação](https://github.com/eep0x10/critforge-skill/actions/workflows/validate.yml/badge.svg)](https://github.com/eep0x10/critforge-skill/actions/workflows/validate.yml)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square)](requirements-mesh.txt)
 [![Licença MIT](https://img.shields.io/badge/licença-MIT-C89B57?style=flat-square)](LICENSE)
 
@@ -16,7 +16,7 @@ Uma skill para criar miniaturas de RPG e boardgame com referências aprovadas, g
 
 </div>
 
-> O CritForge encerra o trabalho no **STL corrigido, dimensionado e revisado**. Orientação, cavidades, suportes e fatiamento ficam no seu fatiador.
+> A skill critforge-skill encerra o trabalho no **STL corrigido, dimensionado e revisado**. Orientação, cavidades, suportes e fatiamento ficam no seu fatiador.
 >
 > *O banner é uma ilustração de marca criada com IA; não representa uma impressão física testada.*
 
@@ -30,7 +30,7 @@ flowchart LR
     C -->|Aprovar| D[Meshy 4K]
     D --> E[Renderizar o STL real]
     E --> F{Bug ou divergência?}
-    F -->|Sim| D
+    F -->|Sim| B
     F -->|Não| G[Reparar e escalar]
     G --> H[STL ≤ 45 mm + relatório]
 ```
@@ -41,20 +41,25 @@ flowchart LR
 - **Escala determinística:** humanoides usam 38 mm por padrão e nunca passam de 45 mm sem pedido explícito.
 - **Base separada:** personagens cabem em uma base de 32 mm; monstros usam múltiplos da célula de 32 mm.
 
+Antes do envio, a skill confere novamente as três imagens aprovadas. Mudanças de limites exigem nova revisão. O relatório verifica o diâmetro ocupado pelos vértices nos 2 mm inferiores do STL. Confira à parte a silhueta, o contato com a base e os formatos retangulares.
+
 ## Comece em poucos minutos
 
 ```powershell
-git clone https://github.com/eep0x10/critforge.git "$HOME/.codex/skills/meshy-miniaturas"
-Set-Location "$HOME/.codex/skills/meshy-miniaturas"
-python -m pip install -r requirements-mesh.txt
-python scripts/workflow.py doctor
+git clone https://github.com/eep0x10/critforge-skill.git critforge-skill
+Set-Location critforge-skill
+python -m venv .venv
+./.venv/Scripts/python.exe -m pip install -r requirements-review.txt
+./.venv/Scripts/python.exe scripts/workflow.py doctor
 ```
+
+Para instalar no Codex, copie os arquivos versionados para `~/.codex/skills/critforge-skill/` e inicie uma nova sessão. Se já usa `meshy-miniaturas`, guarde a versão anterior fora da pasta de skills para evitar duplicidade.
 
 Configure `MESHY_API_KEY` no ambiente ou gerenciador de segredos, fora do chat e do repositório. A skill nunca imprime o valor.
 
 **Exemplo de pedido**
 
-> Use $meshy-miniaturas para criar um guerreiro dracônico em pose de combate, sem base integrada, para base separada de 32 mm. Gere frente, verso e rosto, revise tudo e peça minha aprovação antes do Meshy. Entregue o STL final com no máximo 45 mm.
+> Use $critforge-skill para criar um guerreiro dracônico em pose de combate, sem base integrada, para base separada de 32 mm. Gere frente, verso e rosto, revise tudo e peça minha aprovação antes do Meshy. Entregue o STL final com no máximo 45 mm.
 
 ## Evidências que acompanham o modelo
 
@@ -84,6 +89,12 @@ O endpoint Multi-Image do Meshy aceita geometria até 2K. O padrão 4K usa a vis
 
 Projetos, modelos, imagens, respostas da API, URLs assinadas e credenciais ficam fora do repositório. A publicação usa uma lista explícita de arquivos e uma auditoria de todo o histórico Git.
 
-[Licença MIT](LICENSE) · [Reportar problema](https://github.com/eep0x10/critforge/issues) · [Contribuir](CONTRIBUTING.md)
+[Licença MIT](LICENSE) · [Reportar problema](https://github.com/eep0x10/critforge-skill/issues) · [Contribuir](CONTRIBUTING.md)
 
 Projeto independente, sem afiliação com Meshy. A licença do código não concede direitos sobre personagens ou modelos de terceiros.
+
+## Continuar em outro PC ou com outra IA
+
+Leia [AGENTS.md](AGENTS.md) e o [guia de continuidade](docs/HANDOFF.md). O GitHub preserva o toolkit; modelos e referencias exigem um **backup privado separado**, com manifesto de hashes. Chaves e aplicativos sao configurados novamente no destino.
+
+[Arquitetura](docs/ARCHITECTURE.md) · [Privacidade](docs/PRIVACY.md) · [Testes](docs/TESTING.md)

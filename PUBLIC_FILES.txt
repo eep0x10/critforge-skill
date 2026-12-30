@@ -27,3 +27,12 @@ scripts/workflow.py
 tests/test_mesh.py
 tests/test_delivery.py
 tests/test_workflow.py
+AGENTS.md
+docs/ARCHITECTURE.md
+docs/HANDOFF.md
+docs/PRIVACY.md
+docs/TESTING.md
+requirements-review.txt
+scripts/transfer.py
+tests/test_transfer.py
+.gitattributes

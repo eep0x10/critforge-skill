@@ -44,12 +44,17 @@ def api(method, task_id=None, body=None, mode='image-4k'):
         raise WorkflowError('Network result uncertain. Inspect/recover the existing task; do not repeat POST.') from None
 
 
-def image_data(root, entry):
+def approved_image(root, entry):
     path = inside(root, entry['path'])
-    if sha256(path) != entry['sha256']:
+    if not path.is_file() or sha256(path) != entry['sha256']:
         raise WorkflowError('Approved image changed. Review and approve again.')
     if path.stat().st_size > 20 * 1024 * 1024:
         raise WorkflowError('Image exceeds the local 20 MiB input limit.')
+    return path
+
+
+def image_data(root, entry):
+    path = approved_image(root, entry)
     mime = 'image/png' if path.suffix.lower() == '.png' else 'image/jpeg'
     return 'data:' + mime + ';base64,' + base64.b64encode(path.read_bytes()).decode()
 
@@ -66,6 +71,9 @@ def submit(root, mode='image-4k'):
             raise WorkflowError('Explicit approval for all three views must be recorded first.')
         if not os.environ.get('MESHY_API_KEY'):
             raise WorkflowError('Set MESHY_API_KEY before submitting.')
+        # QA references are part of the approval even when only front is sent.
+        for entry in state['images'].values():
+            approved_image(root, entry)
         if mode == 'image-4k':
             body = {'image_url': image_data(root, state['images']['front']),
                     'ai_model': 'meshy-7.1', 'geometry_resolution': '4k',
@@ -106,6 +114,8 @@ def refresh(root):
                          'progress': result.get('progress', 0),
                          'consumed_credits': result.get('consumed_credits'),
                          'generation': generation}
+        if result.get('status') == 'SUCCEEDED':
+            state['task']['asset_formats'] = available_formats(result)
         # Signed URLs, API errors and arbitrary provider fields are intentionally not saved.
         save(root, state)
         return state['task']
@@ -113,10 +123,26 @@ def refresh(root):
 
 def recover(root, task_id, mode):
     validate_task_id(task_id)
+    if mode not in ENDPOINTS:
+        raise WorkflowError('Unknown Meshy generation mode.')
     with lock(root):
         state = load(root)
         if state['task'] and state['task']['id'] != task_id:
             raise WorkflowError('A different task is already recorded; refusing replacement.')
+        if state['task']:
+            generation = state['task'].get('generation', {'mode': 'multi-image-2k'})
+            if generation.get('mode') != mode:
+                raise WorkflowError('Recovery mode differs from the recorded task; refusing replacement.')
+        marker = root / '.submit-intent.json'
+        if marker.exists():
+            try:
+                intent = json.loads(marker.read_text(encoding='utf-8'))
+                generation = intent.get('generation', {'mode': 'multi-image-2k'})
+                recorded_mode = generation.get('mode')
+            except (OSError, ValueError, AttributeError):
+                raise WorkflowError('Submission marker unreadable; inspect it before recovery.') from None
+            if recorded_mode != mode:
+                raise WorkflowError('Recovery mode differs from the submission marker; refusing replacement.')
         result = api('GET', task_id, mode=mode)
         if result.get('id') != task_id:
             raise WorkflowError('Provider task ID mismatch.')
@@ -126,6 +152,8 @@ def recover(root, task_id, mode):
                          'generation': {'mode': mode, 'geometry_resolution': resolution,
                                         'geometry_source': source,
                                         'qa_views': ['back', 'face'] if mode == 'image-4k' else []}}
+        if result['status'] == 'SUCCEEDED':
+            state['task']['asset_formats'] = available_formats(result)
         save(root, state)
         return {'recovered': True, 'task': state['task']}
 
@@ -170,6 +198,11 @@ def fetch_asset(url, target):
         partial.unlink(missing_ok=True)
 
 
+def available_formats(result):
+    urls = result.get('model_urls') or {}
+    return [fmt for fmt in ('stl', 'glb') if urls.get(fmt)]
+
+
 def download(root):
     with lock(root):
         state = load(root)
@@ -179,7 +212,13 @@ def download(root):
         result = api('GET', state['task']['id'], mode=generation['mode'])
         if result.get('status') != 'SUCCEEDED':
             raise WorkflowError('Task has not succeeded yet.')
-        for fmt in ('stl', 'glb'):
+        formats = available_formats(result)
+        state['task'].update(status='SUCCEEDED', progress=100,
+                             consumed_credits=result.get('consumed_credits'), asset_formats=formats)
+        save(root, state)
+        if not formats:
+            raise WorkflowError('No STL or GLB asset available from provider.')
+        for fmt in formats:
             name = 'original.' + fmt
             relative = '02-meshy-original/' + name
             target = inside(root, relative)
@@ -194,10 +233,10 @@ def download(root):
             fetch_asset(url, target)
             state['artifacts'][name] = {'path': relative, 'sha256': sha256(target), 'bytes': target.stat().st_size}
             save(root, state)
-        state['task'].update(status='SUCCEEDED', progress=100, consumed_credits=result.get('consumed_credits'))
-        save(root, state)
-        return {'downloaded': ['original.stl', 'original.glb'],
-                'generation': generation, 'next': 'review-repair-scale-and-deliver-stl'}
+        next_action = ('review-convert-glb-to-stl' if 'original.stl' not in state['artifacts']
+                       else 'review-repair-scale-and-deliver-stl')
+        return {'downloaded': ['original.' + fmt for fmt in formats],
+                'generation': generation, 'next': next_action}
 
 
 def watch(root, seconds, interval):

@@ -1,6 +1,6 @@
 # Comandos, modos e recuperação
 
-Execute os scripts com Python 3.10+ e mantenha projetos fora da instalação da skill. Por padrão, mantenha a raiz privada de trabalho fora de Downloads e copie somente o STL final para `~/Downloads\CritForge\<projeto>`; a pasta de entrega não deve conter outros artefatos.
+Execute os scripts com Python 3.10+ e mantenha projetos fora da instalação da skill. Por padrão, mantenha a raiz privada de trabalho fora de Downloads e copie somente o STL final para `~/Downloads/CritForge/<projeto>`; a pasta de entrega não deve conter outros artefatos.
 
 ```sh
 python scripts/workflow.py doctor
@@ -49,3 +49,9 @@ Downloads são atômicos, limitados a HTTPS do domínio Meshy e validados estrut
 O único artefato final obrigatório é `final-stl`. Ele deve ser STL válido, não vazio, dimensionado em milímetros, ter altura de até 45 mm e possuir revisões visual e de malha ligadas ao hash final. `delivery_ready=true` comprova esse contrato documental; não certifica impressão física.
 
 `python scripts/validate.py` executa testes offline e auditoria do pacote público. Não chama a API nem modifica modelos privados.
+
+## Retomada e aceite
+
+Use o modo registrado ao recuperar a tarefa. O cliente confere as três referências mesmo no modo 4K. Um download parcial pode ser retomado sem novo envio. Se só houver GLB, preserve o original, converta uma cópia em STL e confirme a escala em milímetros antes da revisão.
+
+Alterar a altura máxima ou o diâmetro da base invalida as revisões anteriores. O relatório compara o círculo conservador da faixa inferior de 2 mm com a base. Verifique separadamente o contato plano, a silhueta e bases retangulares.
